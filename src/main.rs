@@ -1,6 +1,4 @@
-mod chess_board;
-
-use chess_board::*;
+use chess::chess_board::*;
 
 fn promotion_callback() -> ChessPiece {
     loop {

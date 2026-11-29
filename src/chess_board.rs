@@ -60,7 +60,6 @@ pub struct SAN {
     file: u8,
 }
 
-#[allow(dead_code)]
 pub struct ChessBoard {
     tiles: [ChessPiece; BOARD_W * BOARD_H],
     pub active_color: PieceColor,
@@ -503,7 +502,6 @@ impl ChessBoard {
 
     pub fn get_moves(&self, san: SAN, color: PieceColor) -> Result<Moves, ChessErr> {
         // NOTE: supported only up to board sizes 9x9
-        // TODO: special moves: en-passant
         let target = san.to_idx()?;
         if let Empty = self.tiles[target] {
             return Err(EmptyTile);
@@ -538,6 +536,7 @@ impl ChessBoard {
             Black => BlackKing,
         };
 
+        let mut is_capture = false;
         let is_castling = self.tiles[start] == king && (end == king_pos + 2 || end == king_pos - 2);
         let is_promotion = match self.active_color {
             White => self.tiles[start] == WhitePawn && end / BOARD_W == 0,
@@ -579,8 +578,9 @@ impl ChessBoard {
                 }
                 WhiteKnight | WhiteBishop | WhiteRook | WhiteQueen | BlackKnight | BlackBishop
                 | BlackRook | BlackQueen => {
-                    self.tiles[start] = Empty;
+                    is_capture = self.tiles[end] != Empty;
                     self.tiles[end] = piece;
+                    self.tiles[start] = Empty;
                 }
             }
         } else {
@@ -593,12 +593,22 @@ impl ChessBoard {
                 self.tiles[end] = captured;
                 return Err(CheckMove);
             }
+
+            is_capture = captured != Empty;
         }
+
+        // from here on the move is valid, the board is being prepared to make the move
 
         if is_en_passant_candidate {
             self.en_passant = Some(end);
         } else {
             self.en_passant = None;
+        }
+
+        if is_capture || self.tiles[end] == WhitePawn || self.tiles[end] == BlackPawn {
+            self.half_moves = 0;
+        } else {
+            self.half_moves += 1
         }
 
         match self.active_color {
@@ -617,6 +627,8 @@ impl ChessBoard {
                 }
             }
             Black => {
+                self.move_count += 1;
+
                 if is_en_passant_capture {
                     self.tiles[end - BOARD_W] = Empty;
                 }

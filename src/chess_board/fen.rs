@@ -54,29 +54,16 @@ impl ChessBoard {
     }
 
     fn gen_en_passant(it: &mut std::str::Chars) -> Result<Option<usize>, FENErr> {
-        let mut c = it.next().ok_or(EOFError)?;
+        let c = it.next().ok_or(EOFError)?;
         if c == '-' {
             ChessBoard::expect_space(it)?;
             return Ok(None);
         }
 
-        // supported only up to board sizes 24x9
-        if c < 'a' || c > 'z' {
-            return Err(EnPassantError);
-        }
-        let rank = c as u8 - 'a' as u8;
-        if rank as usize >= BOARD_H {
-            return Err(EnPassantError);
-        }
-        c = it.next().ok_or(EOFError)?;
-        if !c.is_ascii_digit() {
-            return Err(EnPassantError);
-        }
-        let file = c as u8 - '1' as u8;
-        if file as usize >= BOARD_W {
-            return Err(EnPassantError);
-        }
-        let en_passant = file as usize * BOARD_W + rank as usize;
+        let san =
+            SAN::new([c as u8, it.next().ok_or(EOFError)? as u8]).map_err(|_| EnPassantError)?;
+
+        let en_passant = san.to_idx().map_err(|_| EnPassantError)?;
 
         ChessBoard::expect_space(it)?;
         Ok(Some(en_passant))
@@ -126,6 +113,71 @@ impl ChessBoard {
         }
     }
 
+    fn check_castling_rights(
+        castling_rights: u8,
+        tiles: [ChessPiece; BOARD_W * BOARD_H],
+    ) -> Result<(), FENErr> {
+        let white_king_pos = BOARD_W * BOARD_H - BOARD_W / 2;
+        let black_king_pos = BOARD_W / 2;
+        let white_kingside_rook = BOARD_W * BOARD_H - 1;
+        let white_queenside_rook = BOARD_W * BOARD_H - BOARD_W;
+        let black_kingside_rook = BOARD_W - 1;
+        let black_queenside_rook = 0;
+
+        if castling_rights & WHITE_KINGSIDE > 0
+            && (tiles[white_king_pos] != WhiteKing || tiles[white_kingside_rook] != WhiteRook)
+        {
+            eprintln!("invalid white kingside");
+            return Err(CastlingRightError);
+        }
+        if castling_rights & WHITE_QUEENSIDE > 0
+            && (tiles[white_king_pos] != WhiteKing || tiles[white_queenside_rook] != WhiteRook)
+        {
+            eprintln!("invalid white queenside");
+            return Err(CastlingRightError);
+        }
+
+        if castling_rights & BLACK_KINGSIDE > 0
+            && (tiles[black_king_pos] != BlackKing || tiles[black_kingside_rook] != BlackRook)
+        {
+            eprintln!("invalid black kingside");
+            return Err(CastlingRightError);
+        }
+        if castling_rights & BLACK_QUEENSIDE > 0
+            && (tiles[black_king_pos] != BlackKing || tiles[black_queenside_rook] != BlackRook)
+        {
+            eprintln!("invalid white queenside");
+            return Err(CastlingRightError);
+        }
+
+        Ok(())
+    }
+
+    fn check_en_passant(
+        en_passant: Option<usize>,
+        active_color: PieceColor,
+        tiles: [ChessPiece; BOARD_W * BOARD_H],
+    ) -> Result<(), FENErr> {
+        if let Some(p) = en_passant {
+            match active_color {
+                White => {
+                    if tiles[p] != BlackPawn {
+                        eprintln!("white's move, not black's pawn");
+                        return Err(EnPassantError);
+                    }
+                }
+                Black => {
+                    if tiles[p] != WhitePawn {
+                        eprintln!("black's move, not white's pawn");
+                        return Err(EnPassantError);
+                    }
+                }
+            }
+        }
+
+        Ok(())
+    }
+
     pub fn from_fen(fen: &str) -> Result<ChessBoard, FENErr> {
         let mut it = fen.chars();
         let mut rank = 0;
@@ -136,11 +188,13 @@ impl ChessBoard {
             match c {
                 '/' => {
                     if file != 8 {
+                        eprintln!("not enough pieces on rank {rank}");
                         return Err(InvalidBoard);
                     }
                     rank += 1;
                     file = 0;
                     if rank >= BOARD_H {
+                        eprintln!("too many ranks");
                         return Err(InvalidBoard);
                     }
                 }
@@ -148,11 +202,13 @@ impl ChessBoard {
                     if rank == 7 && file == 8 {
                         break;
                     } else {
+                        eprintln!("invalid board size");
                         return Err(InvalidBoard);
                     }
                 }
                 p => {
                     if file > 7 {
+                        eprintln!("too many pieces on rank {rank}");
                         return Err(InvalidBoard);
                     }
                     let idx = rank * BOARD_W + file;
@@ -160,16 +216,21 @@ impl ChessBoard {
                         let num = (p as u8 - '0' as u8) as usize;
                         for j in 0..num {
                             if idx + j >= BOARD_W * BOARD_H {
+                                eprintln!("too many empty tiles on rank {rank}");
                                 return Err(InvalidBoard);
                             }
                             tiles[idx + j] = Empty;
                         }
                         file += num;
                         if file > BOARD_W {
+                            eprintln!("too many pieces on rank {rank}");
                             return Err(InvalidBoard);
                         }
                     } else {
-                        tiles[idx] = ChessPiece::from_char(p).map_err(|_| InvalidBoard)?;
+                        tiles[idx] = ChessPiece::from_char(p).map_err(|_| {
+                            eprintln!("invalid piece");
+                            InvalidBoard
+                        })?;
                         file += 1;
                     }
                 }
@@ -181,6 +242,9 @@ impl ChessBoard {
         let en_passant = ChessBoard::gen_en_passant(&mut it)?;
         let half_moves = ChessBoard::gen_half_moves(&mut it)?;
         let move_count = ChessBoard::gen_move_count(&mut it)?;
+
+        ChessBoard::check_castling_rights(castling_rights, tiles)?;
+        ChessBoard::check_en_passant(en_passant, active_color, tiles)?;
 
         Ok(ChessBoard {
             tiles,

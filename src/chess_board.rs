@@ -172,7 +172,7 @@ impl SAN {
         SAN::new(buf)
     }
 
-    fn to_idx(&self) -> Result<usize, ChessErr> {
+    pub fn to_idx(&self) -> Result<usize, ChessErr> {
         let y = BOARD_H - self.rank as usize - 1;
 
         Ok(self.file as usize + y * BOARD_W)
@@ -452,8 +452,8 @@ impl ChessBoard {
         return moves;
     }
 
-    fn is_check(&self, color: PieceColor) -> bool {
-        let king = match color {
+    fn is_check(&self) -> bool {
+        let king = match self.active_color {
             White => WhiteKing,
             Black => BlackKing,
         };
@@ -465,7 +465,7 @@ impl ChessBoard {
             }
         };
 
-        let move_types: [ChessPiece; 6] = match color {
+        let move_types: [ChessPiece; 6] = match self.active_color {
             White => [
                 WhitePawn,
                 WhiteKnight,
@@ -500,9 +500,8 @@ impl ChessBoard {
         return false;
     }
 
-    pub fn get_moves(&self, san: SAN, color: PieceColor) -> Result<Moves, ChessErr> {
+    pub fn get_moves(&self, target: usize, color: PieceColor) -> Result<Moves, ChessErr> {
         // NOTE: supported only up to board sizes 9x9
-        let target = san.to_idx()?;
         if let Empty = self.tiles[target] {
             return Err(EmptyTile);
         }
@@ -513,15 +512,8 @@ impl ChessBoard {
         Ok(self.get_squares(target, self.tiles[target]))
     }
 
-    pub fn make_move_coord(
-        &mut self,
-        start: SAN,
-        end: SAN,
-        promotion_callback: impl Fn() -> ChessPiece,
-    ) -> Result<(), ChessErr> {
+    pub fn make_move_coord(&mut self, start: usize, end: usize) -> Result<(), ChessErr> {
         let moves = self.get_moves(start, self.active_color)?;
-        let start = start.to_idx()?;
-        let end = end.to_idx()?;
 
         if !moves[end] {
             return Err(InvalidMove);
@@ -536,12 +528,7 @@ impl ChessBoard {
             Black => BlackKing,
         };
 
-        let mut is_capture = false;
         let is_castling = self.tiles[start] == king && (end == king_pos + 2 || end == king_pos - 2);
-        let is_promotion = match self.active_color {
-            White => self.tiles[start] == WhitePawn && end / BOARD_W == 0,
-            Black => self.tiles[start] == BlackPawn && end / BOARD_W == BOARD_H - 1,
-        };
         let is_en_passant_candidate = match self.active_color {
             White => self.tiles[start] == WhitePawn && start / BOARD_W == 6 && end / BOARD_W == 4,
             Black => self.tiles[start] == BlackPawn && start / BOARD_W == 1 && end / BOARD_W == 3,
@@ -550,51 +537,79 @@ impl ChessBoard {
             White => self.tiles[start] == WhitePawn && Some(end + BOARD_W) == self.en_passant,
             Black => self.tiles[start] == BlackPawn && Some(end - BOARD_W) == self.en_passant,
         };
+        let captured = match is_en_passant_capture {
+            true => match self.active_color {
+                White => self.tiles[end + BOARD_W],
+                Black => self.tiles[end - BOARD_W],
+            },
+            false => self.tiles[end],
+        };
 
         if is_castling {
-            let king_rook = king_pos + BOARD_W / 2 - 1;
-            let queen_rook = king_pos - BOARD_W / 2;
-            self.tiles[end] = king;
-            self.tiles[king_pos] = Empty;
-
-            if end == king_pos + 2 {
-                self.tiles[king_pos + 1] = self.tiles[king_rook];
-                self.tiles[king_rook] = Empty;
-            } else if end == king_pos - 2 {
-                self.tiles[king_pos - 1] = self.tiles[queen_rook];
-                self.tiles[queen_rook] = Empty;
-            } else {
-                eprintln!("what, weird castling?");
-            }
-        } else if is_promotion {
-            let piece = promotion_callback();
-            if self.tiles[start].get_color() != piece.get_color() {
-                return Err(InvalidColor);
-            }
-
-            match piece {
-                WhitePawn | WhiteKing | BlackPawn | BlackKing | Empty => {
-                    return Err(InvalidPromotion);
-                }
-                WhiteKnight | WhiteBishop | WhiteRook | WhiteQueen | BlackKnight | BlackBishop
-                | BlackRook | BlackQueen => {
-                    is_capture = self.tiles[end] != Empty;
-                    self.tiles[end] = piece;
-                    self.tiles[start] = Empty;
-                }
-            }
-        } else {
-            let captured = self.tiles[end];
-            self.tiles[end] = self.tiles[start];
-            self.tiles[start] = Empty;
-
-            if self.is_check(self.active_color) {
-                self.tiles[start] = self.tiles[end];
-                self.tiles[end] = captured;
+            if self.is_check() {
                 return Err(CheckMove);
             }
 
-            is_capture = captured != Empty;
+            let king_rook = king_pos + BOARD_W / 2 - 1;
+            let queen_rook = king_pos - BOARD_W / 2;
+            self.tiles[king_pos] = Empty;
+
+            if end == king_pos + 2 {
+                let rook = self.tiles[king_rook];
+
+                self.tiles[king_rook] = Empty;
+                self.tiles[king_pos + 1] = king;
+
+                if self.is_check() {
+                    self.tiles[king_rook] = rook;
+                    self.tiles[king_pos + 1] = Empty;
+                    self.tiles[king_pos] = king;
+                    return Err(CheckMove);
+                }
+                self.tiles[king_pos + 1] = rook;
+            } else if end == king_pos - 2 {
+                let rook = self.tiles[queen_rook];
+
+                self.tiles[queen_rook] = Empty;
+                self.tiles[king_pos - 1] = king;
+
+                if self.is_check() {
+                    self.tiles[queen_rook] = rook;
+                    self.tiles[king_pos - 1] = Empty;
+                    self.tiles[king_pos] = king;
+                    return Err(CheckMove);
+                }
+                self.tiles[king_pos - 1] = rook;
+            } else {
+                eprintln!("what, weird castling?");
+            }
+
+            self.tiles[end] = king;
+        } else {
+            self.tiles[end] = self.tiles[start];
+            self.tiles[start] = Empty;
+
+            if is_en_passant_capture {
+                match self.active_color {
+                    White => self.tiles[end + BOARD_W] = Empty,
+                    Black => self.tiles[end - BOARD_W] = Empty,
+                }
+            }
+
+            if self.is_check() {
+                self.tiles[start] = self.tiles[end];
+
+                if is_en_passant_capture {
+                    self.tiles[end] = Empty;
+                    match self.active_color {
+                        White => self.tiles[end + BOARD_W] = captured,
+                        Black => self.tiles[end - BOARD_W] = captured,
+                    }
+                } else {
+                    self.tiles[end] = captured;
+                }
+                return Err(CheckMove);
+            }
         }
 
         // from here on the move is valid, the board is being prepared to make the move
@@ -605,7 +620,7 @@ impl ChessBoard {
             self.en_passant = None;
         }
 
-        if is_capture || self.tiles[end] == WhitePawn || self.tiles[end] == BlackPawn {
+        if captured != Empty || self.tiles[end] == WhitePawn || self.tiles[end] == BlackPawn {
             self.half_moves = 0;
         } else {
             self.half_moves += 1
@@ -615,8 +630,7 @@ impl ChessBoard {
             White => {
                 if is_en_passant_capture {
                     self.tiles[end + BOARD_W] = Empty;
-                }
-                if self.tiles[end] == WhiteKing {
+                } else if self.tiles[end] == WhiteKing {
                     self.castling_rights &= !(WHITE_KINGSIDE | WHITE_QUEENSIDE);
                 } else if self.tiles[end] == WhiteRook {
                     if start % BOARD_W == BOARD_W - 1 {
@@ -631,8 +645,7 @@ impl ChessBoard {
 
                 if is_en_passant_capture {
                     self.tiles[end - BOARD_W] = Empty;
-                }
-                if self.tiles[end] == BlackKing {
+                } else if self.tiles[end] == BlackKing {
                     self.castling_rights &= !(BLACK_KINGSIDE | BLACK_QUEENSIDE);
                 } else if self.tiles[end] == BlackRook {
                     if start % BOARD_W == BOARD_W - 1 {
@@ -644,6 +657,33 @@ impl ChessBoard {
             }
         }
         self.active_color.switch();
+        Ok(())
+    }
+
+    pub fn is_promotion(&self, end: usize) -> bool {
+        match self.active_color {
+            White => self.tiles[end] == WhitePawn && end / BOARD_W == 0,
+            Black => self.tiles[end] == BlackPawn && end / BOARD_W == BOARD_H - 1,
+        }
+    }
+
+    pub fn promote_pawn(&mut self, end: usize, piece: ChessPiece) -> Result<(), ChessErr> {
+        if self.is_promotion(end) {
+            if self.tiles[end].get_color() != piece.get_color() {
+                return Err(InvalidColor);
+            }
+
+            match piece {
+                WhitePawn | WhiteKing | BlackPawn | BlackKing | Empty => {
+                    return Err(InvalidPromotion);
+                }
+                WhiteKnight | WhiteBishop | WhiteRook | WhiteQueen | BlackKnight | BlackBishop
+                | BlackRook | BlackQueen => {
+                    self.tiles[end] = piece;
+                }
+            }
+        }
+
         Ok(())
     }
 

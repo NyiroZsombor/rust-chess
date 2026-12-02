@@ -1,20 +1,24 @@
-<!DOCTYPE>
+<!DOCTYPE html>
 <html lang="en">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <meta name="description" content="">
+        <title>Rust-Chess</title>
+        <link rel="stylesheet" href="css/style.css">
+        <link rel="stylesheet" href="css/index.css">
+        <script defer src="script.js"></script>
+    </head>
 
-<head>
-    <meta charset="utf8">
-    <title>Rust-Chess</title>
-</head>
-
-<body>
-    <h1>Welcome to Rust-Chess!</h1>
-    <!-- <img src="white_tile.png" alt="white tile"> -->
-    <script>
-        fetch("http://localhost:5000", {
-            method: "POST",
-            body: "hello world"
-        });
-    </script>
-</body>
-
+    <body>
+        <h1>Rust-Chess</h1>
+        <form id="join-game">
+            <button type="button">Join game</button>
+            <input type="text" name="game_id" value="" spellcheck="false" autocomplete="off" autocapitalize="characters"
+                pattern="^[a-zA-Z0-9]" maxlength="8">
+        </form>
+        <form id="host-game">
+            <button type="button">Host game</button>
+        </form>
+    </body>
 </html>

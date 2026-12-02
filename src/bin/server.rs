@@ -1,10 +1,10 @@
 use std::{
+    collections::HashMap,
     env::current_dir,
-    fs::{self, canonicalize},
+    fs::{self},
     io::{BufRead, BufReader, Write},
     net,
     path::PathBuf,
-    str::Split,
 };
 
 const MAX_HEADER: usize = 1024;
@@ -30,8 +30,10 @@ enum HTTPMethod {
 struct HTTPHeader(String);
 
 struct HTTPRequest {
+    #[allow(dead_code)]
     pub method: HTTPMethod,
     pub target: String,
+    pub querries: HashMap<String, String>,
     // pub version: String,
 }
 
@@ -85,7 +87,7 @@ impl HTTPRequest {
             return Err(HTTPStatus::BadRequest);
         };
 
-        println!("accepting stream:");
+        println!("\nrequest:");
         println!("\t{first_line}");
         let mut first_line = first_line.split(' ');
 
@@ -102,7 +104,34 @@ impl HTTPRequest {
             eprintln!("failed to parse HTTP target");
             return Err(HTTPStatus::BadRequest);
         };
-        let target = target.strip_prefix('/').unwrap_or(target);
+        let mut raw_querries = target.split(['?', '&']);
+        let Some(target) = raw_querries.next() else {
+            eprintln!("failed to parse HTTP target");
+            return Err(HTTPStatus::BadRequest);
+        };
+        let mut querries: HashMap<String, String> = HashMap::with_capacity(8);
+
+        println!("target: {target}");
+        'b: {
+            if let Some(q) = raw_querries.next() {
+                println!("querry:");
+                let mut q = q.split('=');
+                let Some(key) = q.next() else { break 'b };
+                let Some(value) = q.next() else { break 'b };
+                // let querry = HTTPQuerry::new(key, value);
+                println!("\t{key} = {value}");
+                querries.insert(key.to_owned(), value.to_owned());
+            }
+        }
+
+        for q in raw_querries {
+            let mut q = q.split('=');
+            let Some(key) = q.next() else { continue };
+            let Some(value) = q.next() else { continue };
+            // let querry = HTTPQuerry::new(key, value);
+            println!("\t{key} = {value}");
+            querries.insert(key.to_owned(), value.to_owned());
+        }
 
         #[allow(unused_variables)]
         let Some(version) = first_line.next() else {
@@ -116,8 +145,9 @@ impl HTTPRequest {
         }
 
         Ok(HTTPRequest {
-            method: method,
+            method,
             target: String::from(target),
+            querries,
             // version: String::from(version),
         })
     }
@@ -137,7 +167,6 @@ impl HTTPResponse {
     }
 
     fn validate_file(path: &str) -> Result<PathBuf, (HTTPStatus, String)> {
-        // TODO : return status as well (maybe HTTPResponse?)
         let root = match current_dir() {
             Ok(pwd) => pwd,
             Err(err) => {
@@ -149,11 +178,15 @@ impl HTTPResponse {
         }
         .join(ROOT_DIR);
 
+        let path = path.strip_prefix('/').ok_or((
+            HTTPStatus::BadRequest,
+            format!("failed to strip `/` for {path}"),
+        ))?;
         let req = root.join(path);
         if let Err(err) = req.canonicalize() {
             return Err((
                 HTTPStatus::BadRequest,
-                format!("canonicalization failed for file {path:?}: {err}"),
+                format!("canonicalization failed for file {path}: {err}"),
             ));
         };
 
@@ -164,27 +197,27 @@ impl HTTPResponse {
             ));
         }
 
-        if req.is_file() {
-            Ok(req)
-        } else {
-            return Err((
-                HTTPStatus::BadRequest,
-                format!("validation failed for file {req:?}: not a file"),
-            ));
-        }
+        Ok(req)
     }
 
     fn read_file(&mut self, path: &str) {
-        let content = match HTTPResponse::validate_file(path) {
-            Ok(validated) => match fs::read(validated) {
-                Ok(bytes) => bytes,
-                Err(err) => {
-                    eprintln!("error reading file {path}: {err}");
-                    self.status = HTTPStatus::InternalServerError;
-                    self.data = Vec::with_capacity(0);
-                    return;
+        self.data = match HTTPResponse::validate_file(path) {
+            Ok(validated) => {
+                let suffixed = if validated.is_file() {
+                    validated
+                } else {
+                    validated.join("index.html")
+                };
+                match fs::read(suffixed) {
+                    Ok(bytes) => bytes,
+                    Err(err) => {
+                        eprintln!("error reading file {path}: {err}");
+                        self.status = HTTPStatus::InternalServerError;
+                        self.data = Vec::with_capacity(0);
+                        return;
+                    }
                 }
-            },
+            }
             Err((status, err)) => {
                 eprintln!("{err}");
                 self.status = status;
@@ -192,7 +225,6 @@ impl HTTPResponse {
                 return;
             }
         };
-        self.data = content;
     }
 
     fn send(&self, stream: &mut net::TcpStream) {
@@ -202,7 +234,7 @@ impl HTTPResponse {
         status += self.status.as_str();
         status += CRLF;
 
-        println!("status:\n{}", status);
+        print!("response:\n\t{}", status);
 
         stream
             .write_all(&status.into_bytes())
@@ -228,10 +260,10 @@ impl HTTPResponse {
             return; // TODO : maybe return Result::Err?
         }
 
-        println!("headers:\n{:02X?}", &header[0..header_length]);
+        // println!("headers:\n{:02X?}", &header[0..header_length]);
         unsafe {
             println!(
-                "headers:\n{:?}",
+                "\t{:?}",
                 &String::from_utf8_unchecked(header[0..header_length].into())
             );
         }
@@ -243,7 +275,7 @@ impl HTTPResponse {
         stream
             .write_all(&self.data)
             .unwrap_or_else(|err| eprintln!("failed to write header: {err}"));
-        println!("response sent\n")
+        // println!("response sent\n")
     }
 }
 
@@ -265,33 +297,43 @@ fn handle_connection(mut stream: net::TcpStream) {
     };
     let mut res = HTTPResponse::new(HTTPStatus::Ok);
 
-    let mut i = 0;
+    // let mut i = 0;
     loop {
         let mut line = String::with_capacity(64);
         if buf_reader.read_line(&mut line).unwrap_or(0) == 0 || line == CRLF {
             break;
         }
-        print!("{i}:\t{line}");
-        i += 1;
+        // print!("{i}:\t{line}");
+        // i += 1;
     }
 
-    if req.target == "" {
+    if req.target == "/" {
         res.add_header("Content-Type", "text/html");
-        res.read_file("index.html");
+        res.read_file("/index.html");
+    } else if let Some(game_id) = req.querries.get("game_id")
+        && req.target == "/game"
+    {
+        res.add_header("Content-Type", "text/plain");
+        res.data
+            .extend_from_slice(format!("game {game_id}").as_bytes());
     } else {
         if req.target.ends_with(".png") {
             res.add_header("Content-Type", "image/png");
             res.read_file(&req.target);
-        }
-        if req.target.ends_with(".jpg") {
+        } else if req.target.ends_with(".jpg") {
             res.add_header("Content-Type", "image/jpg");
             res.read_file(&req.target);
-        }
-        if req.target.ends_with(".html") {
+        } else if req.target.ends_with(".html") {
             res.add_header("Content-Type", "text/html");
             res.read_file(&req.target);
+        } else if req.target.ends_with(".css") {
+            res.add_header("Content-Type", "text/css");
+            res.read_file(&req.target);
+        } else if req.target.ends_with(".js") {
+            res.add_header("Content-Type", "text/javascript");
+            res.read_file(&req.target);
         } else {
-            res.add_header("Content-Type", "text/plain");
+            res.add_header("Content-Type", "text/html");
             res.read_file(&req.target);
         }
     }

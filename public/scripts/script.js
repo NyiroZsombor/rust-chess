@@ -38,10 +38,10 @@ async function create_game() {
         throw new Error("could not find game");
     }
 
-    return parse_game();
+    return parse_game(res.body);
 }
 
 // TODO: auth user
 const API = "/api"
 
-// TODO: favicon.ico, querry parsing, queery or url for game creation?
+// TODO: favicon.ico, queery or url for game creation?

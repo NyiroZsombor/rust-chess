@@ -205,8 +205,8 @@ impl ChessBoard {
                 MT, MT, MT, MT, MT, MT, MT, MT, //
                 MT, MT, MT, MT, MT, MT, MT, MT, //
                 MT, MT, MT, MT, MT, MT, MT, MT, //
-                WR, WN, WB, WQ, WK, WB, WN, WR, //
                 WP, WP, WP, WP, WP, WP, WP, WP, //
+                WR, WN, WB, WQ, WK, WB, WN, WR, //
             ],
             active_color: White,
             castling_rights: 0b1111,

@@ -180,6 +180,42 @@ impl SAN {
 }
 
 impl ChessBoard {
+    pub fn new() -> ChessBoard {
+        const WP: ChessPiece = WhitePawn;
+        const WN: ChessPiece = WhiteKnight;
+        const WB: ChessPiece = WhiteBishop;
+        const WR: ChessPiece = WhiteRook;
+        const WQ: ChessPiece = WhiteQueen;
+        const WK: ChessPiece = WhiteKing;
+
+        const BP: ChessPiece = BlackPawn;
+        const BN: ChessPiece = BlackKnight;
+        const BB: ChessPiece = BlackBishop;
+        const BR: ChessPiece = BlackRook;
+        const BQ: ChessPiece = BlackQueen;
+        const BK: ChessPiece = BlackKing;
+
+        const MT: ChessPiece = Empty;
+
+        ChessBoard {
+            tiles: [
+                BR, BN, BB, BQ, BK, BB, BN, BR, //
+                BP, BP, BP, BP, BP, BP, BP, BP, //
+                MT, MT, MT, MT, MT, MT, MT, MT, //
+                MT, MT, MT, MT, MT, MT, MT, MT, //
+                MT, MT, MT, MT, MT, MT, MT, MT, //
+                MT, MT, MT, MT, MT, MT, MT, MT, //
+                WR, WN, WB, WQ, WK, WB, WN, WR, //
+                WP, WP, WP, WP, WP, WP, WP, WP, //
+            ],
+            active_color: White,
+            castling_rights: 0b1111,
+            half_moves: 0,
+            move_count: 1,
+            en_passant: None,
+        }
+    }
+
     fn check_continous_tiles(
         &self,
         moves: &mut Moves,
